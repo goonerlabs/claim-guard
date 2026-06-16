@@ -1,0 +1,37 @@
+{
+  "name": "@goonerlabs/claim-guard",
+  "version": "0.1.0",
+  "description": "Drain-resistant claim limiter for airdrops, faucets, and reward pools — cooldowns, per-window caps, and a global pool budget. Zero dependencies, pluggable async store.",
+  "keywords": [
+    "airdrop",
+    "faucet",
+    "rate-limit",
+    "cooldown",
+    "claim",
+    "pool-drain",
+    "rewards",
+    "web3",
+    "fintech",
+    "abuse-prevention"
+  ],
+  "license": "MIT",
+  "author": "Owolabi Adeyemi (goonerlabs) <goonerlabs@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/goonerlabs/claim-guard.git"
+  },
+  "homepage": "https://github.com/goonerlabs/claim-guard#readme",
+  "bugs": "https://github.com/goonerlabs/claim-guard/issues",
+  "type": "commonjs",
+  "main": "src/index.js",
+  "types": "src/index.d.ts",
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
