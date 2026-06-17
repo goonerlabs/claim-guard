@@ -22,6 +22,9 @@
   },
   "homepage": "https://github.com/goonerlabs/claim-guard#readme",
   "bugs": "https://github.com/goonerlabs/claim-guard/issues",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "commonjs",
   "main": "src/index.js",
   "types": "src/index.d.ts",
