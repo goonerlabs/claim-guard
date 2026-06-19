@@ -57,7 +57,10 @@ Non-mutating. Returns `{ allowed: true }` or `{ allowed: false, reason, retryAft
 Persists a claim. Call after the payout actually succeeds.
 
 ### `guard.claim(identity, { amount? }) → Decision`
-`check()` then `record()` if allowed. Atomic in a single process; behind a distributed store, wrap it in a lock.
+`check()` then `record()` in one step, serialized in-process so concurrent claims can't over-draw the pool or exceed a cap. For a pool enforced across multiple processes, back it with a store that has atomic counters or an external lock.
+
+### `guard.release(identity, { amount? })`
+Refunds pool budget reserved by a `claim()` whose payout later failed. No-op when no pool is configured.
 
 ### `guard.poolRemaining() → number`
 Budget left (`Infinity` if no pool configured).

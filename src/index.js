@@ -9,6 +9,11 @@
  *   - window cap:   max number of claims within a rolling window
  *   - pool budget:  total amount the whole pool may ever pay out
  *
+ * Concurrency: `claim()` / `record()` / `release()` are serialized in-process
+ * (per identity, or globally while a pool budget is configured) so the default
+ * in-memory store is correct under concurrent claims. A distributed store shared
+ * across processes still needs atomic counters or an external lock for the pool.
+ *
  * Zero dependencies. State lives in a pluggable async store (in-memory by
  * default); the clock is injectable so behaviour is fully testable.
  */
@@ -32,22 +37,68 @@ function createClaimGuard(options) {
   const cooldownMs = opts.cooldownMs || 0;
   const windowMs = opts.windowMs || 0;
   const maxPerWindow = opts.maxPerWindow || 0;
-  const poolTotal = opts.pool && opts.pool.total != null ? Number(opts.pool.total) : null;
+
+  // A cap without a window would be silently ignored — fail fast instead.
+  if (maxPerWindow && !windowMs) {
+    throw new RangeError('maxPerWindow requires windowMs to be set');
+  }
+
+  // Validate the pool budget up front so a malformed value (NaN, negative,
+  // non-number) can never silently disable the ceiling and fail OPEN.
+  let poolTotal = null;
+  if (opts.pool && opts.pool.total != null) {
+    const tot = opts.pool.total;
+    if (typeof tot !== 'number' || !Number.isFinite(tot) || tot < 0) {
+      throw new RangeError('pool.total must be a non-negative finite number');
+    }
+    poolTotal = tot;
+  }
+
   const store = opts.store || new MemoryStore();
   const now = opts.now || (() => Date.now());
+
+  // ---- per-key in-process serialization ----
+  const _locks = new Map();
+  function withKeyLock(key, fn) {
+    const prev = _locks.get(key) || Promise.resolve();
+    const next = prev.then(fn, fn);
+    const tracked = next.then(() => {}, () => {});
+    _locks.set(key, tracked);
+    tracked.then(() => {
+      if (_locks.get(key) === tracked) _locks.delete(key);
+    });
+    return next;
+  }
+  function lockKeyFor(identity) {
+    // With a pool, serialize every claim globally so two identities can't both
+    // pass the budget check before either records. Otherwise serialize per
+    // identity so unrelated identities still run concurrently.
+    return poolTotal != null ? '__global__' : 'id:' + String(identity);
+  }
+
+  function clock() {
+    const t = now();
+    if (typeof t !== 'number' || !Number.isFinite(t)) {
+      throw new RangeError('now() must return a finite number');
+    }
+    return t;
+  }
+
+  function amountOf(o) {
+    if (!o || o.amount == null) return 1;
+    const a = o.amount;
+    if (typeof a !== 'number' || !Number.isFinite(a) || a < 0) {
+      throw new RangeError('amount must be a non-negative finite number');
+    }
+    return a;
+  }
 
   function prune(claims, t) {
     if (!windowMs) return claims.slice();
     return claims.filter((c) => t - c.t < windowMs);
   }
 
-  function amountOf(o) {
-    const a = o && o.amount != null ? Number(o.amount) : 1;
-    if (!Number.isFinite(a) || a < 0) throw new RangeError('amount must be a non-negative number');
-    return a;
-  }
-
-  async function evaluate(identity, amount, t) {
+  async function _evaluate(identity, amount, t) {
     const rec = (await store.get('claim:' + identity)) || { claims: [] };
     const claims = prune(rec.claims, t);
 
@@ -69,15 +120,7 @@ function createClaimGuard(options) {
     return { allowed: true };
   }
 
-  /** Would a claim be allowed right now? Does not mutate state. */
-  async function check(identity, o) {
-    return evaluate(identity, amountOf(o), now());
-  }
-
-  /** Persist a claim (call after the payout actually succeeds). */
-  async function record(identity, o) {
-    const amount = amountOf(o);
-    const t = now();
+  async function _record(identity, amount, t) {
     const rec = (await store.get('claim:' + identity)) || { claims: [] };
     const claims = prune(rec.claims, t);
     claims.push({ t, amount });
@@ -89,14 +132,43 @@ function createClaimGuard(options) {
     return { t, amount };
   }
 
+  /** Would a claim be allowed right now? Does not mutate state. */
+  async function check(identity, o) {
+    return _evaluate(identity, amountOf(o), clock());
+  }
+
+  /** Persist a claim (call after the payout actually succeeds). */
+  async function record(identity, o) {
+    const amount = amountOf(o);
+    return withKeyLock(lockKeyFor(identity), () => _record(identity, amount, clock()));
+  }
+
   /**
-   * check() then record() if allowed. Convenient for single-process use; for a
-   * distributed store wrap this behind a lock to keep it atomic.
+   * check() then record() if allowed, atomically against other claims in this
+   * process. For a distributed store, the per-process lock still applies but the
+   * pool ceiling needs atomic store counters or an external lock across nodes.
    */
   async function claim(identity, o) {
-    const res = await check(identity, o);
-    if (res.allowed) await record(identity, o);
-    return res;
+    const amount = amountOf(o);
+    return withKeyLock(lockKeyFor(identity), async () => {
+      const t = clock();
+      const res = await _evaluate(identity, amount, t);
+      if (res.allowed) await _record(identity, amount, t);
+      return res;
+    });
+  }
+
+  /**
+   * Refund pool budget reserved by a claim whose payout ultimately failed (use
+   * after `claim()` if the on-chain transfer threw). No-op without a pool.
+   */
+  async function release(identity, o) {
+    if (poolTotal == null) return;
+    const amount = amountOf(o);
+    return withKeyLock('__global__', async () => {
+      const consumed = (await store.get(POOL_KEY)) || 0;
+      await store.set(POOL_KEY, Math.max(0, consumed - amount));
+    });
   }
 
   /** How much of the pool budget is left (Infinity if no pool configured). */
@@ -106,7 +178,7 @@ function createClaimGuard(options) {
     return poolTotal - consumed;
   }
 
-  return { check, record, claim, poolRemaining };
+  return { check, record, claim, release, poolRemaining };
 }
 
 module.exports = { createClaimGuard, MemoryStore };

@@ -33,6 +33,8 @@ export interface ClaimGuard {
   check(identity: string, opts?: { amount?: number }): Promise<Decision>;
   record(identity: string, opts?: { amount?: number }): Promise<{ t: number; amount: number }>;
   claim(identity: string, opts?: { amount?: number }): Promise<Decision>;
+  /** Refund pool budget reserved by a claim whose payout failed. No-op without a pool. */
+  release(identity: string, opts?: { amount?: number }): Promise<void>;
   poolRemaining(): Promise<number>;
 }
 

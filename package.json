@@ -1,6 +1,6 @@
 {
   "name": "@goonerlabs/claim-guard",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Drain-resistant claim limiter for airdrops, faucets, and reward pools — cooldowns, per-window caps, and a global pool budget. Zero dependencies, pluggable async store.",
   "keywords": [
     "airdrop",
